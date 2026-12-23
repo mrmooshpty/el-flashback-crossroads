@@ -59,7 +59,7 @@ async function prepare(f){
  let {heicTo}=await import('./heic.js')
  result=await previewFile(await heicTo({blob:f,type:'image/jpeg',quality:.88}),false)
  }
- return {...result,vid,time,key:[f.name,f.size,f.lastModified].join('|'),id:null}
+ return {...result,vid,time,name:f.name,key:[f.name,f.size,f.lastModified].join('|'),id:null}
 }
 function initGallery(){
  draft.hours??={}
@@ -69,11 +69,11 @@ function initGallery(){
 function suggest(m){
  if(m.manual&&(m.id==null||draft.ids.includes(m.id)))return
  m.manual=false;m.id=null
- let candidates=draft.ids.filter(i=>m.time.startsWith('2027-01-'+draft.dates[i]))
+ let candidates=draft.ids.filter(i=>eventDay(m.time)==='2027-01-'+draft.dates[i])
  if(draft.ids.length===1)candidates=draft.ids
  if(candidates.length===1)m.id=candidates[0]
  else if(candidates.length&&candidates.every(i=>draft.hours[i])){
- let past=candidates.filter(i=>draft.hours[i]<=m.time.slice(11)).sort((a,b)=>draft.hours[b].localeCompare(draft.hours[a]))
+ let past=candidates.filter(i=>orderTime(draft.hours[i])<=orderTime(m.time.slice(11))).sort((a,b)=>orderTime(draft.hours[b]).localeCompare(orderTime(draft.hours[a])))
  if(past.length&&draft.hours[past[0]]!==draft.hours[past[1]])m.id=past[0]
  }
 }
@@ -92,11 +92,11 @@ async function ingest(input){
  if(cancelLoad)break
  if(draft.items.length>=100){skipped=files.length-$('loadBar').value;break}
  $('info').textContent='Procesando '+(++$('loadBar').value)+' de '+files.length
- if(draft.items.some(m=>m.key===[f.name,f.size,f.lastModified].join('|'))){duplicates++;continue}
+ if(draft.items.some(m=>[m.key,m.live?.key].includes([f.name,f.size,f.lastModified].join('|')))){duplicates++;continue}
  try{let item=await prepare(f);draft.items.push(item)}catch{problems.push(f.name)}
  }
  }finally{
- setBusy(false);refreshGallery()
+ setBusy(false);pairLive(draft);refreshGallery()
  $('errors').textContent=[cancelLoad?'Importación detenida.':'',duplicates?duplicates+' duplicado(s) omitido(s).':'',skipped?skipped+' archivos fuera del límite de 100.':'',problems.length?'No se pudieron abrir '+problems.length+' archivos. Prueba JPG o MP4 (H.264). '+problems.slice(0,4).join(', '):''].join(' ')
  }
 }
@@ -107,14 +107,14 @@ function clearThumbs(){thumbURLs.forEach(u=>URL.revokeObjectURL(u));thumbURLs=[]
 function refreshGallery(){
  clearThumbs()
  draft.items.sort((a,b)=>(a.time||'z').localeCompare(b.time||'z'))
- draft.items.forEach(suggest)
+ draft.items.forEach(suggest);showImport()
  let pending=draft.items.filter(m=>m.id==null).length
  $('info').textContent=draft.items.length?draft.items.length+' / 100 archivos · '+pending+' por asignar · '+(draft.items.reduce((n,m)=>n+(m.file.size||0),0)/1e6).toFixed(1)+' MB':''
  $('batch').innerHTML=pending?'<select aria-label="Asignar pendientes" onchange="assignAll(this.value)"><option value="">Asignar los '+pending+' pendientes a…</option>'+optionsFor(null)+'</select>':''
  $('gallery').innerHTML=draft.items.map((m,j)=>{
  let src=m.thumb
  if(!src&&!m.vid){src=typeof m.file==='string'?m.file:URL.createObjectURL(m.file);thumbURLs.push(src)}
- return '<div class=tile><img loading=lazy alt="" src="'+esc(src||'dj.jpg')+'"><button aria-label="Favorito '+(j+1)+'" aria-pressed="'+!!m.star+'" onclick="draft.items['+j+'].star=!draft.items['+j+'].star;refreshGallery()">'+(m.star?'★':'☆')+'</button><button aria-label="Quitar archivo '+(j+1)+'" onclick="draft.items.splice('+j+',1);refreshGallery()">×</button><span>'+(m.vid?'▶ ':'')+(m.time?m.time.slice(8,10)+'/'+m.time.slice(5,7)+' · '+m.time.slice(11):'Sin fecha')+(m.id!=null&&!m.manual?' · Sugerido':'')+'</span><select aria-label="Artista del archivo '+(j+1)+'" onchange="assignOne('+j+',this.value)"><option value="">Asignar…</option>'+optionsFor(m.id)+'</select></div>'
+ return '<div class=tile><img loading=lazy alt="" src="'+esc(src||'dj.jpg')+'"><button aria-label="Favorito '+(j+1)+'" aria-pressed="'+!!m.star+'" onclick="draft.items['+j+'].star=!draft.items['+j+'].star;refreshGallery()">'+(m.star?'★':'☆')+'</button><button aria-label="Quitar archivo '+(j+1)+'" onclick="draft.items.splice('+j+',1);refreshGallery()">×</button><span>'+(m.live?'LIVE · ':m.vid?'▶ ':'')+(m.time?m.time.slice(8,10)+'/'+m.time.slice(5,7)+' · '+m.time.slice(11):'Sin fecha')+(m.id!=null&&!m.manual?' · Sugerido':'')+'</span><select aria-label="Artista del archivo '+(j+1)+'" onchange="assignOne('+j+',this.value)"><option value="">Asignar…</option>'+optionsFor(m.id)+'</select>'+(m.live?'<button class=split onclick="unpair('+j+')">Separar Live Photo</button>':'')+'</div>'
  }).join('')
 }
 function makeSlides(){
